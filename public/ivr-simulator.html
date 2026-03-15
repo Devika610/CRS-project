@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Campus Response System - IVR Simulator</title>
+  <style>
+    body {
+      font-family: Arial;
+      background: #f4f6f9;
+      text-align: center;
+      padding: 30px;
+    }
+    .card {
+      background: white;
+      max-width: 500px;
+      margin: auto;
+      padding: 25px;
+      border-radius: 10px;
+      box-shadow: 0 0 10px #ccc;
+    }
+    button {
+      padding: 10px 20px;
+      margin: 8px;
+      cursor: pointer;
+      font-size: 16px;
+    }
+    select, input {
+      padding: 8px;
+      width: 80%;
+      margin: 10px;
+    }
+    audio {
+      margin-top: 15px;
+      width: 100%;
+    }
+  </style>
+</head>
+
+<body>
+
+<h2>📞 Campus Response System - IVR Simulator</h2>
+
+<div class="card">
+  <h3>Enter Your Phone Number</h3>
+<input id="callerNumber" placeholder="Enter 10 digit number">
+<br>
+
+  <button onclick="startCall()">📞 Start Call</button>
+
+  <div id="step1" style="display:none;">
+    <h3>Select Language</h3>
+    <select id="lang">
+      <option value="en">English</option>
+      <option value="ml">Malayalam</option>
+    </select>
+    <br>
+    <button onclick="selectLanguage()">Continue</button>
+  </div>
+
+  <div id="step2" style="display:none;">
+    <h3>Press Option</h3>
+    <!-- <button onclick="pressDigit(1)">1️⃣ College Timings</button>
+    <button onclick="pressDigit(2)">2️⃣ Courses Offered</button> -->
+    <button onclick="pressDigit(9)"> Ask Your Own Question</button>
+  </div>
+
+  <div id="step3" style="display:none;">
+    <h3>Ask your question</h3>
+    <input id="question" placeholder="Type your question here">
+    <br>
+    <button onclick="submitQuestion()">Submit</button>
+  </div>
+
+  <h3>🎙️ Speak your question</h3>
+<button onclick="startRecording()">Start Recording</button>
+<button onclick="stopRecording()">Stop & Submit</button>
+<p id="recordingStatus"></p>
+
+
+  <audio id="player" controls></audio>
+
+</div>
+<div id="adminResponseBox" style="
+  margin-top:15px;
+  padding:10px;
+  background:#e6f4ea;
+  border-radius:8px;
+  display:none;">
+</div>
+
+<script>
+let callSid = "SIM" + Date.now();
+let selectedLang = "en";
+
+function startCall() {
+  const number = document.getElementById("callerNumber").value;
+
+  if (!number || number.length < 10) {
+    alert("Please enter a valid phone number");
+    return;
+  }
+
+  callSid = "SIM" + Date.now();
+  window.simulatedCaller = number;
+
+  document.getElementById("step1").style.display = "block";
+}
+
+
+function selectLanguage() {
+  selectedLang = document.getElementById("lang").value;
+  document.getElementById("step1").style.display = "none";
+  document.getElementById("step2").style.display = "block";
+}
+
+async function pressDigit(digit) {
+  if (digit === 9) {
+    document.getElementById("step3").style.display = "block";
+    return;
+  }
+
+  const response = await fetch(`/exotel/passthru?lang=${selectedLang}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      CallSid: callSid,
+      From: window.simulatedCaller,
+      digits: digit.toString()
+    })
+  });
+
+  const data = await response.json();
+  playAudio(data.play_url);
+}
+
+function playAudio(url) {
+  const audio = document.getElementById("player");
+  audio.src = url;
+  audio.play();
+}
+
+async function submitQuestion() {
+  const q = document.getElementById("question").value;
+
+  if (!q) {
+    alert("Please enter a question");
+    return;
+  }
+
+  const res = await fetch("/exotel/query", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    CallSid: callSid,
+    From: window.simulatedCaller,
+    question: q,
+    lang: selectedLang
+  })
+});
+
+const data = await res.json();
+
+if (data.play_url) {
+  playAudio(data.play_url);
+} else {
+  alert(data.message);
+}
+
+
+  // alert("Your question has been saved. Admin will contact you soon.");
+  // document.getElementById("step3").style.display = "none";
+}
+
+let mediaRecorder;
+let audioChunks = [];
+
+async function startRecording() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  mediaRecorder = new MediaRecorder(stream);
+  audioChunks = [];
+
+  mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+  mediaRecorder.start();
+
+  document.getElementById("recordingStatus").innerText = "🎙️ Recording...";
+}
+
+async function stopRecording() {
+  mediaRecorder.stop();
+
+  mediaRecorder.onstop = async () => {
+    const audioBlob = new Blob(audioChunks, { type: "audio/webm" });
+    const formData = new FormData();
+    formData.append("audio", audioBlob);
+    formData.append("callSid", callSid);
+    formData.append("lang", selectedLang);
+    formData.append("phone", window.simulatedCaller || "");
+    // formData.append("callerNumber", window.simulatedCaller);
+
+    document.getElementById("recordingStatus").innerText = "⏳ Processing...";
+
+    const res = await fetch("/stt/mic", {
+      method: "POST",
+      body: formData
+    });
+
+    const data = await res.json();
+
+    if (data.play_url) {
+      playAudio(data.play_url);   // 🔊 THIS PLAYS THE AUDIO
+    } else {
+      alert("Transcribed Text:\n" + data.text);
+    }
+
+    document.getElementById("recordingStatus").innerText = "✅ Done";
+  };
+}
+async function checkAdminReply() {
+  const res = await fetch("/admin/call-logs");
+  const data = await res.json();
+
+  const myLog = data.find(log => log.call_sid === callSid);
+
+  if (myLog && myLog.admin_reply) {
+    const box = document.getElementById("adminResponseBox");
+    box.innerText = "📩 Admin Reply: " + myLog.admin_reply;
+    box.style.display = "block";
+  }
+}
+setInterval(checkAdminReply, 5000);
+
+</script>
+
+</body>
+</html>
